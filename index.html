@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>3D Neuronal Mesh Viewer</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body { 
+      background: #0a0a0a;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+      touch-action: none;
+    }
+    canvas { 
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    
+    #controls {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 100;
+      pointer-events: none;
+    }
+    
+    #controls > * {
+      pointer-events: auto;
+    }
+    
+    select {
+      background: rgba(0, 0, 0, 0.9);
+      border: 2px solid #4fa3ff;
+      border-radius: 12px;
+      color: #fff;
+      padding: 14px 16px;
+      font-size: 16px;
+      font-weight: 500;
+      outline: none;
+      -webkit-appearance: none;
+      appearance: none;
+      cursor: pointer;
+      width: 100%;
+      max-width: 320px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%234fa3ff' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      padding-right: 40px;
+      box-shadow: 0 4px 12px rgba(79, 163, 255, 0.2);
+    }
+    
+    select:active {
+      background: rgba(0, 0, 0, 0.95);
+      transform: scale(0.98);
+    }
+
+    select:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    
+    #status {
+      background: rgba(0, 0, 0, 0.85);
+      color: #ddd;
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      max-width: 320px;
+      border: 1px solid rgba(79, 163, 255, 0.3);
+    }
+
+    #info {
+      background: rgba(0, 0, 0, 0.85);
+      color: #ddd;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      max-width: 320px;
+      border: 1px solid rgba(79, 163, 255, 0.3);
+      line-height: 1.6;
+    }
+
+    #info strong {
+      color: #4fa3ff;
+    }
+
+    button {
+      background: rgba(0, 0, 0, 0.9);
+      border: 2px solid #4fa3ff;
+      border-radius: 12px;
+      color: #fff;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+      max-width: 320px;
+      width: 100%;
+      box-shadow: 0 4px 12px rgba(79, 163, 255, 0.2);
+      transition: all 0.2s;
+    }
+
+    button:active {
+      background: rgba(0, 0, 0, 0.95);
+      transform: scale(0.98);
+    }
+
+    button.active {
+      background: rgba(79, 163, 255, 0.2);
+      border-color: #4dff88;
+    }
+    
+    .loading {
+      color: #4fa3ff;
+    }
+    
+    .success {
+      color: #4dff88;
+    }
+    
+    .error {
+      color: #ff4d4d;
+    }
+    
+    @media (max-width: 400px) {
+      select {
+        font-size: 15px;
+        padding: 12px 14px;
+      }
+      #status {
+        font-size: 13px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+<div id="controls">
+  <select id="datasetType">
+    <option value="">Select dataset...</option>
+    <option value="neurites">Neurites & Organelle</option>
+    <option value="nuclei">Nuclei Envelopes</option>
+  </select>
+
+  <select id="meshType" disabled>
+    <option value="">First select a dataset</option>
+  </select>
+
+  <button id="wireframeBtn" disabled>🔲 Toggle Wireframe</button>
+  
+  <div id="status">👆 Select a dataset, then a structure</div>
+  <div id="info" style="display: none;"></div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.158/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+  import * as THREE from 'three';
+  import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+  import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+  const statusEl = document.getElementById('status');
+  const datasetSelect = document.getElementById('datasetType');
+  const meshTypeSelect = document.getElementById('meshType');
+  const wireframeBtn = document.getElementById('wireframeBtn');
+  const infoEl = document.getElementById('info');
+
+  // Dataset options
+  const datasetOptions = {
+    neurites: [
+      { value: 'axon', label: '⚡ Axon' },
+      { value: 'bouton', label: '🔴 Bouton' },
+      { value: 'dendrite', label: '🌿 Dendrite' },
+      { value: 'mitochondria', label: '⚡ Mitochondria' },
+      { value: 'spine', label: '🦴 Spine' },
+      { value: 'synapsis', label: '🔵 Synapsis' }
+    ],
+    nuclei: [
+      { value: 'astrocytes', label: '🟣 Astrocytes' },
+      { value: 'endothelial', label: '🌸 Endothelial' },
+      { value: 'microglia', label: '🔴 Microglia' },
+      { value: 'neurons', label: '💙 Neurons' },
+      { value: 'oligodendrocytes', label: '💚 Oligodendrocytes' },
+      { value: 'pericytes', label: '🟡 Pericytes' }
+    ]
+  };
+
+  // ⚠️ IMPORTANT: Update these paths to match your GitHub repository structure
+  // Format: https://YOUR-USERNAME.github.io/YOUR-REPO-NAME/path/to/file.ply
+  // Or for relative paths: ./foldername/filename.ply
+  
+  const meshPaths = {
+    neurites: {
+      axon: './neurites/axon/model.ply',
+      bouton: './neurites/bouton/model.ply',
+      dendrite: './neurites/dendrite/model.ply',
+      mitochondria: './neurites/mitochondria/model.ply',
+      spine: './neurites/spine/model.ply',
+      synapsis: './neurites/synapsis/model.ply'
+    },
+    nuclei: {
+      astrocytes: './nuclei/astrocytes/model.ply',
+      endothelial: './nuclei/endothelial/model.ply',
+      microglia: './nuclei/microglia/model.ply',
+      neurons: './nuclei/neurons/model.ply',
+      oligodendrocytes: './nuclei/oligodendrocytes/model.ply',
+      pericytes: './nuclei/pericytes/model.ply'
+    }
+  };
+
+  // Color schemes with your exact colors
+  const meshColors = {
+    neurites: {
+      axon: 0xf529b8,
+      bouton: 0xcc0003,
+      dendrite: 0x15d849,
+      mitochondria: 0xf4d527,
+      spine: 0x41c1c8,
+      synapsis: 0x0b0bc8
+    },
+    nuclei: {
+      astrocytes: 0x8952cc,
+      endothelial: 0xf88294,
+      microglia: 0xff0026,
+      neurons: 0xabd1ff,
+      oligodendrocytes: 0xaeffe1,
+      pericytes: 0xffcd8f
+    }
+  };
+
+  // Scene setup
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0a0a0a);
+
+  // Camera
+  const camera = new THREE.PerspectiveCamera(
+    50,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    1000
+  );
+  camera.position.set(3, 2, 4);
+
+  // Renderer
+  const renderer = new THREE.WebGLRenderer({ 
+    antialias: true,
+    alpha: false 
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  // Controls
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.05;
+  controls.minDistance = 1;
+  controls.maxDistance = 50;
+  controls.touches = {
+    ONE: THREE.TOUCH.ROTATE,
+    TWO: THREE.TOUCH.DOLLY_PAN
+  };
+
+  // Lights
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+  
+  const dir1 = new THREE.DirectionalLight(0xffffff, 0.8);
+  dir1.position.set(5, 5, 5);
+  scene.add(dir1);
+  
+  const dir2 = new THREE.DirectionalLight(0xffffff, 0.4);
+  dir2.position.set(-5, -3, -5);
+  scene.add(dir2);
+
+  let currentMesh = null;
+  let currentDataset = '';
+  let isWireframe = false;
+
+  // Update mesh type dropdown based on dataset selection
+  datasetSelect.addEventListener('change', (e) => {
+    const dataset = e.target.value;
+    currentDataset = dataset;
+    
+    meshTypeSelect.innerHTML = '<option value="">Select structure...</option>';
+    
+    if (dataset && datasetOptions[dataset]) {
+      meshTypeSelect.disabled = false;
+      
+      datasetOptions[dataset].forEach(option => {
+        const opt = document.createElement('option');
+        opt.value = option.value;
+        opt.textContent = option.label;
+        meshTypeSelect.appendChild(opt);
+      });
+      
+      statusEl.className = '';
+      statusEl.textContent = '👆 Now select a structure to view';
+    } else {
+      meshTypeSelect.disabled = true;
+      statusEl.className = '';
+      statusEl.textContent = '👆 Select a dataset, then a structure';
+    }
+    
+    // Clear current mesh
+    if (currentMesh) {
+      scene.remove(currentMesh);
+      currentMesh.geometry.dispose();
+      currentMesh.material.dispose();
+      currentMesh = null;
+      infoEl.style.display = 'none';
+      wireframeBtn.disabled = true;
+      wireframeBtn.classList.remove('active');
+      isWireframe = false;
+    }
+  });
+
+  // Load mesh function
+  function loadMesh(dataset, meshType) {
+    const path = meshPaths[dataset][meshType];
+    const color = meshColors[dataset][meshType] || 0x4fa3ff;
+    
+    statusEl.className = 'loading';
+    statusEl.textContent = `⏳ Loading ${meshType}...`;
+
+    const loader = new PLYLoader();
+    
+    loader.load(
+      path,
+      (geometry) => {
+        // Remove old mesh
+        if (currentMesh) {
+          scene.remove(currentMesh);
+          currentMesh.geometry.dispose();
+          currentMesh.material.dispose();
+        }
+
+        // Compute normals
+        geometry.computeVertexNormals();
+
+        // Create material
+        const material = new THREE.MeshStandardMaterial({
+          color: color,
+          roughness: 0.5,
+          metalness: 0.1,
+          side: THREE.DoubleSide,
+          flatShading: false
+        });
+
+        const mesh = new THREE.Mesh(geometry, material);
+
+        // Center and scale
+        geometry.computeBoundingBox();
+        const box = geometry.boundingBox;
+
+        if (box) {
+          const center = box.getCenter(new THREE.Vector3());
+          geometry.translate(-center.x, -center.y, -center.z);
+
+          const size = box.getSize(new THREE.Vector3());
+          const maxDim = Math.max(size.x, size.y, size.z);
+          const scale = maxDim > 0 ? (3.5 / maxDim) : 1.0;
+          mesh.scale.setScalar(scale);
+        }
+
+        scene.add(mesh);
+        currentMesh = mesh;
+
+        // Display mesh info
+        const vertices = geometry.attributes.position.count;
+        const faces = geometry.index ? geometry.index.count / 3 : vertices / 3;
+        
+        infoEl.innerHTML = `
+          <strong>Vertices:</strong> ${vertices.toLocaleString()}<br>
+          <strong>Faces:</strong> ${Math.floor(faces).toLocaleString()}
+        `;
+        infoEl.style.display = 'block';
+        wireframeBtn.disabled = false;
+
+        // Reset camera
+        controls.target.set(0, 0, 0);
+        camera.position.set(3, 2, 4);
+        controls.update();
+
+        statusEl.className = 'success';
+        statusEl.textContent = `✓ ${meshType.charAt(0).toUpperCase() + meshType.slice(1)} loaded`;
+      },
+      (progress) => {
+        if (progress.lengthComputable) {
+          const percent = Math.round((progress.loaded / progress.total) * 100);
+          statusEl.textContent = `⏳ Loading ${meshType}... ${percent}%`;
+        }
+      },
+      (error) => {
+        statusEl.className = 'error';
+        statusEl.textContent = `❌ Failed to load ${meshType}. Check file path.`;
+        console.error('Load error:', error);
+      }
+    );
+  }
+
+  // Mesh type selector handler
+  meshTypeSelect.addEventListener('change', (e) => {
+    const selected = e.target.value;
+    if (selected && currentDataset) {
+      loadMesh(currentDataset, selected);
+      isWireframe = false;
+      wireframeBtn.classList.remove('active');
+    }
+  });
+
+  // Wireframe toggle handler
+  wireframeBtn.addEventListener('click', () => {
+    if (!currentMesh) return;
+    
+    isWireframe = !isWireframe;
+    currentMesh.material.wireframe = isWireframe;
+    
+    if (isWireframe) {
+      wireframeBtn.classList.add('active');
+      wireframeBtn.textContent = '🔲 Solid View';
+    } else {
+      wireframeBtn.classList.remove('active');
+      wireframeBtn.textContent = '🔲 Toggle Wireframe';
+    }
+  });
+
+  // Animation loop
+  function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  // Handle resize
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Prevent default touch behaviors
+  document.body.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+</script>
+
+</body>
+</html>
